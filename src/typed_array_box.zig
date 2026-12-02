@@ -43,10 +43,36 @@ pub const TypedKind = enum {
 pub const TypedArrayBox = struct {
     owner: JSValue,
     byte_offset: usize,
-    len: usize, // element count, not bytes
+    len: usize, // element count, not bytes (unused when is_length_tracking is true)
     kind: TypedKind,
+    is_length_tracking: bool = false,
 
     pub fn deinit(self: *TypedArrayBox) void {
         self.owner.deinit();
+    }
+
+    /// True if the backing buffer is detached or has shrunk past this view's bounds.
+    pub fn isOutOfBounds(self: *const TypedArrayBox) bool {
+        const buf = &self.owner.asArrayBuffer().value;
+        if (buf.isDetached()) return true;
+        const avail = buf.byteLength();
+        if (self.is_length_tracking) return self.byte_offset > avail;
+        const needed = @import("std").math.mul(usize, self.len, self.kind.elemSize()) catch return true;
+        return self.byte_offset > avail or needed > avail - self.byte_offset;
+    }
+
+    /// Live element count (0 when detached or out-of-bounds).
+    pub fn length(self: *const TypedArrayBox) usize {
+        if (self.isOutOfBounds()) return 0;
+        if (self.is_length_tracking) {
+            const buf = &self.owner.asArrayBuffer().value;
+            return (buf.byteLength() - self.byte_offset) / self.kind.elemSize();
+        }
+        return self.len;
+    }
+
+    /// Live byte length (0 when detached or out-of-bounds).
+    pub fn byteLength(self: *const TypedArrayBox) usize {
+        return self.length() * self.kind.elemSize();
     }
 };

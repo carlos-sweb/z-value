@@ -602,8 +602,21 @@ pub const JSValue = extern struct {
         return fromArrayBuffer(try Rc(ArrayBuffer).create(allocator, buf));
     }
 
+    pub fn newResizableArrayBuffer(allocator: Allocator, byte_length: usize, max_byte_length: usize) BufferError!JSValue {
+        var buf = try ArrayBuffer.initResizable(allocator, byte_length, max_byte_length);
+        errdefer buf.deinit();
+        return fromArrayBuffer(try Rc(ArrayBuffer).create(allocator, buf));
+    }
+
     pub fn newSharedArrayBuffer(allocator: Allocator, byte_length: usize) ZValueError!JSValue {
         var buf = try ArrayBuffer.init(allocator, byte_length);
+        errdefer buf.deinit();
+        buf.is_shared = true;
+        return fromArrayBuffer(try Rc(ArrayBuffer).create(allocator, buf));
+    }
+
+    pub fn newGrowableSharedArrayBuffer(allocator: Allocator, byte_length: usize, max_byte_length: usize) BufferError!JSValue {
+        var buf = try ArrayBuffer.initResizable(allocator, byte_length, max_byte_length);
         errdefer buf.deinit();
         buf.is_shared = true;
         return fromArrayBuffer(try Rc(ArrayBuffer).create(allocator, buf));
@@ -621,6 +634,7 @@ pub const JSValue = extern struct {
         owner.requireTag(.array_buffer, "newTypedArray: owner must be .array_buffer");
         errdefer owner.deinit();
         const box = owner.asArrayBuffer();
+        const is_tracking = (len == null and !box.value.isFixedLength());
         const resolved_len: usize = switch (kind) {
             .i8 => (try zbuffer.TypedArrayView(i8).init(&box.value, byte_offset, len)).len,
             .u8, .u8_clamped => (try zbuffer.TypedArrayView(u8).init(&box.value, byte_offset, len)).len,
@@ -633,7 +647,13 @@ pub const JSValue = extern struct {
             .i64 => (try zbuffer.TypedArrayView(i64).init(&box.value, byte_offset, len)).len,
             .u64 => (try zbuffer.TypedArrayView(u64).init(&box.value, byte_offset, len)).len,
         };
-        return fromTypedArray(try Rc(TypedArrayBox).create(allocator, .{ .owner = owner, .byte_offset = byte_offset, .len = resolved_len, .kind = kind }));
+        return fromTypedArray(try Rc(TypedArrayBox).create(allocator, .{
+            .owner = owner,
+            .byte_offset = byte_offset,
+            .len = resolved_len,
+            .kind = kind,
+            .is_length_tracking = is_tracking,
+        }));
     }
 
     pub fn requireTag(self: JSValue, comptime expected: Tag, comptime context: []const u8) void {

@@ -58,3 +58,36 @@ test "an out-of-bounds constructor attempt doesn't leak the owner reference" {
     _ = JSValue.newTypedArray(testing.allocator, buf.retain(), 0, 99, .i32) catch {};
     try testing.expectEqual(@as(usize, 1), buf.asArrayBuffer().refCount()); // the extra retain() was released
 }
+
+test "newResizableArrayBuffer, newGrowableSharedArrayBuffer, and length-tracking TypedArrayBox" {
+    const rab = try JSValue.newResizableArrayBuffer(testing.allocator, 6, 16);
+    defer rab.deinit();
+    try testing.expect(rab.asArrayBuffer().value.isResizable());
+    try testing.expectEqual(@as(usize, 16), rab.asArrayBuffer().value.maxByteLength());
+
+    const ta_auto = try JSValue.newTypedArray(testing.allocator, rab.retain(), 0, null, .i32);
+    defer ta_auto.deinit();
+    const ta_fixed = try JSValue.newTypedArray(testing.allocator, rab.retain(), 0, 1, .i32);
+    defer ta_fixed.deinit();
+
+    try testing.expect(ta_auto.asTypedArray().value.is_length_tracking);
+    try testing.expect(!ta_fixed.asTypedArray().value.is_length_tracking);
+    try testing.expectEqual(@as(usize, 1), ta_auto.asTypedArray().value.length());
+    try testing.expectEqual(@as(usize, 4), ta_auto.asTypedArray().value.byteLength());
+
+    try rab.asArrayBuffer().value.resize(12);
+    try testing.expectEqual(@as(usize, 3), ta_auto.asTypedArray().value.length());
+    try testing.expectEqual(@as(usize, 1), ta_fixed.asTypedArray().value.length());
+
+    try rab.asArrayBuffer().value.resize(2);
+    try testing.expect(ta_fixed.asTypedArray().value.isOutOfBounds());
+    try testing.expectEqual(@as(usize, 0), ta_fixed.asTypedArray().value.length());
+    try testing.expect(!ta_auto.asTypedArray().value.isOutOfBounds());
+    try testing.expectEqual(@as(usize, 0), ta_auto.asTypedArray().value.length());
+
+    const gsab = try JSValue.newGrowableSharedArrayBuffer(testing.allocator, 4, 16);
+    defer gsab.deinit();
+    try testing.expect(gsab.asArrayBuffer().value.isGrowable());
+    try gsab.asArrayBuffer().value.grow(8);
+    try testing.expectEqual(@as(usize, 8), gsab.asArrayBuffer().value.byteLength());
+}
