@@ -1,6 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const JSValue = @import("zvalue").JSValue;
+const zvalue = @import("zvalue");
+const JSValue = zvalue.JSValue;
+const GcLink = zvalue.GcLink;
+const LeafRc = zvalue.LeafRc;
+const Rc = zvalue.Rc;
 const FailingAllocator = std.testing.FailingAllocator;
 
 test "string value: single owner, deinit frees" {
@@ -89,11 +93,50 @@ test "GC hook still fires exactly once per box during an iterative release" {
         const outer = try JSValue.newArray(testing.allocator);
         outer.setGcHook(&counter, HookCounter.hook);
         _ = try outer.asArray().value.push(cur);
+        const inner = try JSValue.newObject(testing.allocator);
+        inner.setGcHook(&counter, HookCounter.hook);
+        _ = try outer.asArray().value.push(inner);
         const leaf = try JSValue.newString(testing.allocator, "x");
-        leaf.setGcHook(&counter, HookCounter.hook);
+        leaf.setGcHook(&counter, HookCounter.hook); // no-op on LeafRc
         _ = try outer.asArray().value.push(leaf);
         cur = outer;
     }
     cur.deinit();
     try testing.expectEqual(@as(usize, 2 * depth), counter.destroyed);
+}
+
+test "LeafRc omits GC hook and GcLink fields; GcLink link/unlink is O(1) and idempotent" {
+    if (@sizeOf(usize) == 8) {
+        try testing.expectEqual(@as(usize, 24), @sizeOf(GcLink));
+        try testing.expectEqual(@as(usize, 80), @sizeOf(zvalue.Callable));
+        try testing.expectEqual(@sizeOf(LeafRc(u64)) + 16 + @sizeOf(GcLink), @sizeOf(Rc(u64)));
+    }
+
+    var head: ?*GcLink = null;
+    var a: GcLink = .{ .tag = 1 };
+    var b: GcLink = .{ .tag = 2 };
+    var c: GcLink = .{ .tag = 3 };
+
+    try testing.expect(!a.isLinked());
+    a.link(&head);
+    a.link(&head); // idempotent
+    b.link(&head);
+    c.link(&head);
+    try testing.expect(head == &c);
+    try testing.expect(c.next == &b and b.prev == &c);
+    try testing.expect(b.next == &a and a.prev == &b);
+
+    // Unlink middle
+    b.unlink(&head);
+    b.unlink(&head); // idempotent
+    try testing.expect(!b.isLinked());
+    try testing.expect(c.next == &a and a.prev == &c);
+
+    // Unlink head
+    c.unlink(&head);
+    try testing.expect(head == &a and a.prev == null);
+
+    // Unlink last remaining node
+    a.unlink(&head);
+    try testing.expect(head == null and !a.isLinked());
 }

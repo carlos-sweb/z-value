@@ -1,10 +1,112 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// Heap-allocated reference-counting box. Wraps any standalone type (ZArray,
-/// ZObject, Regex, ZString) without requiring that type to know about
-/// refcounting at all — z-value owns the counting, the wrapped library stays
-/// standalone.
+/// Compact POD doubly-linked list node embedded in GC-tracked boxes (`Rc(T)`)
+/// and non-Rc runtime contexts. Enables O(1) registration, O(1) unlinking on
+/// natural refcount-to-zero teardown, and 0-allocation mark-and-sweep passes
+/// without an external hash-map registry.
+///
+/// The parent struct is recovered at compile-time offset via
+/// `@fieldParentPtr("gc_link", link)` after switching on `tag`.
+pub const GcLink = struct {
+    pub const FLAG_LINKED: u16 = 0x0001;
+
+    prev: ?*GcLink = null,
+    next: ?*GcLink = null,
+    tag: u8 = 0,
+    mark: u8 = 0,
+    flags: u16 = 0,
+
+    comptime {
+        if (@sizeOf(usize) == 8) {
+            std.debug.assert(@sizeOf(GcLink) == 24);
+        }
+    }
+
+    pub inline fn isLinked(self: *const GcLink) bool {
+        return (self.flags & FLAG_LINKED) != 0;
+    }
+
+    pub inline fn link(self: *GcLink, head: *?*GcLink) void {
+        if (self.isLinked()) return;
+        self.prev = null;
+        self.next = head.*;
+        if (head.*) |old_head| {
+            old_head.prev = self;
+        }
+        head.* = self;
+        self.flags |= FLAG_LINKED;
+    }
+
+    pub inline fn unlink(self: *GcLink, head: *?*GcLink) void {
+        if (!self.isLinked()) return;
+        if (self.prev) |p| {
+            p.next = self.next;
+        } else {
+            head.* = self.next;
+        }
+        if (self.next) |n| {
+            n.prev = self.prev;
+        }
+        self.prev = null;
+        self.next = null;
+        self.flags &= ~FLAG_LINKED;
+    }
+};
+
+/// Compact reference-counting box for pure primitive heap leaves (`ZString`,
+/// `ZSymbol`, `ZBigInt`) that hold no outgoing `JSValue` references and never
+/// participate in cycle collection or per-box side-table hooks.
+///
+/// Omits `gc_hook_ctx`, `gc_hook`, and `gc_link` (saving 16 B vs the legacy
+/// `Rc` header and 40 B vs container `Rc(T)`).
+pub fn LeafRc(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        comptime {
+            std.debug.assert(@alignOf(Self) >= 8);
+        }
+
+        _count: usize,
+        allocator: Allocator,
+        value: T,
+
+        pub fn create(allocator: Allocator, value: T) !*Self {
+            const box = try allocator.create(Self);
+            box.* = .{ ._count = 1, .allocator = allocator, .value = value };
+            return box;
+        }
+
+        pub fn refCount(self: *const Self) usize {
+            return self._count;
+        }
+
+        pub fn retain(self: *Self) *Self {
+            self._count += 1;
+            return self;
+        }
+
+        pub fn decref(self: *Self) bool {
+            if (self._count == 0) {
+                @branchHint(.cold);
+                std.debug.panic("LeafRc.decref: count is {d}; release of a box with no references left (double release or unbalanced retain/decref)", .{self._count});
+            }
+            self._count -= 1;
+            return self._count == 0;
+        }
+
+        pub fn destroy(self: *Self) void {
+            self.allocator.destroy(self);
+        }
+    };
+}
+
+/// Heap-allocated reference-counting box for GC-tracked containers (`ZArray`,
+/// `ZObject`, `Callable`, `ZMap`, `ZSet`, `ZPromise`, `Proxy`, `ZError`,
+/// `ZDate`, `Regex`, `ArrayBuffer`, `TypedArrayBox`, `DataViewBox`,
+/// `TemporalValue`) without requiring the wrapped type to know about
+/// refcounting or cycle collection.
 ///
 /// Deliberately "dumb": it does not call `value.deinit()` automatically when
 /// the count reaches zero, because the destruction policy differs by T (some
@@ -57,6 +159,7 @@ pub fn Rc(comptime T: type) type {
         /// - release, retain or destroy the box that invoked it.
         gc_hook_ctx: ?*anyopaque = null,
         gc_hook: ?*const fn (ctx: *anyopaque, box: *anyopaque) void = null,
+        gc_link: GcLink = .{},
 
         /// Takes ownership of an already-constructed `value`. count starts at 1.
         pub fn create(allocator: Allocator, value: T) !*Self {

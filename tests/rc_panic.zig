@@ -37,7 +37,7 @@ pub fn main() !void {
         // build step's SIGABRT check reports as a failure.
     } else if (std.mem.eql(u8, case, "doubleGcHook")) {
         var fired: usize = 0;
-        const v = try JSValue.newString(a, "hooked");
+        const v = try JSValue.newObject(a);
         v.setGcHook(&fired, countHook);
         v.setGcHook(&fired, countHook); // must abort here
     } else if (std.mem.eql(u8, case, "balanced")) {

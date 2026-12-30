@@ -27,6 +27,11 @@ pub const Callable = struct {
     /// an interpreter's ordinary function/function-expression closures
     /// set this true.
     constructable: bool = false,
+    /// Embedder-owned tag identifying the concrete type of `ctx` for O(1) GC
+    /// tracing without hash-map address lookups (`0` = untracked native/host
+    /// context; `!= 0` = tracked GC context kind). Stored in existing padding
+    /// (0 extra bytes).
+    ctx_kind: u8 = 0,
     /// Lazily-created property bag for everything else assigned onto the
     /// function (`F.myProp = 1`, class statics). Same contract as
     /// `prototype`: null until first touched, always an `.object` JSValue
@@ -44,5 +49,11 @@ pub const Callable = struct {
     pub fn deinit(self: *Callable) void {
         if (self.prototype) |p| p.deinit();
         if (self.statics) |s| s.deinit();
+    }
+
+    comptime {
+        if (@sizeOf(usize) == 8) {
+            std.debug.assert(@sizeOf(Callable) == 80);
+        }
     }
 };

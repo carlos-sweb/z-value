@@ -16,6 +16,8 @@ const zbuffer = @import("zbuffer");
 const ztemporal_value = @import("temporal_value.zig");
 
 pub const Rc = @import("rc.zig").Rc;
+pub const LeafRc = @import("rc.zig").LeafRc;
+pub const GcLink = @import("rc.zig").GcLink;
 pub const equality = @import("equality.zig");
 pub const ZValueError = @import("errors.zig").ZValueError;
 pub const Callable = @import("callable.zig").Callable;
@@ -89,18 +91,18 @@ pub const JSValue = extern struct {
         null: void,
         boolean: bool,
         number: f64,
-        string: *Rc(ZString),
+        string: *LeafRc(ZString),
         array: *Rc(ZArray(JSValue)),
         object: *Rc(ZObject(JSValue)),
         regex: *Rc(Regex),
-        symbol: *Rc(ZSymbol),
+        symbol: *LeafRc(ZSymbol),
         map: *Rc(ZMap(JSValue, JSValue)),
         set: *Rc(ZSet(JSValue)),
         @"error": *Rc(ZError(JSValue)),
         function: *Rc(Callable),
         date: *Rc(ZDate),
         promise: *Rc(ZPromise(JSValue)),
-        bigint: *Rc(ZBigInt),
+        bigint: *LeafRc(ZBigInt),
         proxy: *Rc(Proxy),
         array_buffer: *Rc(ArrayBuffer),
         data_view: *Rc(DataViewBox),
@@ -170,7 +172,7 @@ pub const JSValue = extern struct {
         return .{ .bits = @bitCast(value) };
     }
 
-    pub inline fn fromString(box: *Rc(ZString)) JSValue {
+    pub inline fn fromString(box: *LeafRc(ZString)) JSValue {
         return fromHeap(.string, box);
     }
 
@@ -186,7 +188,7 @@ pub const JSValue = extern struct {
         return fromHeap(.regex, box);
     }
 
-    pub inline fn fromSymbol(box: *Rc(ZSymbol)) JSValue {
+    pub inline fn fromSymbol(box: *LeafRc(ZSymbol)) JSValue {
         return fromHeap(.symbol, box);
     }
 
@@ -214,7 +216,7 @@ pub const JSValue = extern struct {
         return fromHeap(.promise, box);
     }
 
-    pub inline fn fromBigInt(box: *Rc(ZBigInt)) JSValue {
+    pub inline fn fromBigInt(box: *LeafRc(ZBigInt)) JSValue {
         return fromHeap(.bigint, box);
     }
 
@@ -325,7 +327,7 @@ pub const JSValue = extern struct {
         return (self.bits >> 47) == header17(5);
     }
 
-    pub inline fn asString(self: JSValue) *Rc(ZString) {
+    pub inline fn asString(self: JSValue) *LeafRc(ZString) {
         return @ptrFromInt(self.bits & PTR_MASK);
     }
 
@@ -357,7 +359,7 @@ pub const JSValue = extern struct {
         return (self.bits >> 47) == header17(7);
     }
 
-    pub inline fn asSymbol(self: JSValue) *Rc(ZSymbol) {
+    pub inline fn asSymbol(self: JSValue) *LeafRc(ZSymbol) {
         return @ptrFromInt(self.bits & PTR_MASK);
     }
 
@@ -413,7 +415,7 @@ pub const JSValue = extern struct {
         return (self.bits >> 47) == header17(8);
     }
 
-    pub inline fn asBigInt(self: JSValue) *Rc(ZBigInt) {
+    pub inline fn asBigInt(self: JSValue) *LeafRc(ZBigInt) {
         return @ptrFromInt(self.bits & PTR_MASK);
     }
 
@@ -511,7 +513,7 @@ pub const JSValue = extern struct {
     pub fn newString(allocator: Allocator, content: []const u8) ZValueError!JSValue {
         var str = try ZString.initOwned(allocator, content);
         errdefer str.deinit();
-        return fromString(try Rc(ZString).create(allocator, str));
+        return fromString(try LeafRc(ZString).create(allocator, str));
     }
 
     pub fn newArray(allocator: Allocator) ZValueError!JSValue {
@@ -532,7 +534,7 @@ pub const JSValue = extern struct {
     pub fn newSymbol(allocator: Allocator, description: ?[]const u8) ZValueError!JSValue {
         var sym = try ZSymbol.init(allocator, description);
         errdefer sym.deinit();
-        return fromSymbol(try Rc(ZSymbol).create(allocator, sym));
+        return fromSymbol(try LeafRc(ZSymbol).create(allocator, sym));
     }
 
     pub fn newMap(allocator: Allocator) ZValueError!JSValue {
@@ -579,13 +581,13 @@ pub const JSValue = extern struct {
     pub fn newBigInt(allocator: Allocator, raw_digit_text: []const u8) BigIntError!JSValue {
         var v = try ZBigInt.fromDigitText(allocator, raw_digit_text);
         errdefer v.deinit();
-        return fromBigInt(try Rc(ZBigInt).create(allocator, v));
+        return fromBigInt(try LeafRc(ZBigInt).create(allocator, v));
     }
 
     pub fn newBigIntFromValue(allocator: Allocator, v: ZBigInt) ZValueError!JSValue {
         var owned = v;
         errdefer owned.deinit();
-        return fromBigInt(try Rc(ZBigInt).create(allocator, owned));
+        return fromBigInt(try LeafRc(ZBigInt).create(allocator, owned));
     }
 
     pub fn newProxy(allocator: Allocator, target: JSValue, handler: JSValue) ZValueError!JSValue {
@@ -743,22 +745,27 @@ pub const JSValue = extern struct {
         }
     }
 
+    pub inline fn refCount(self: JSValue) usize {
+        if (!self.needsDeinit()) return 0;
+        return switch (self.unpack()) {
+            .undefined, .null, .boolean, .number => 0,
+            inline else => |box| box.refCount(),
+        };
+    }
+
     pub fn setGcHook(self: JSValue, ctx: *anyopaque, hook: *const fn (ctx: *anyopaque, box: *anyopaque) void) void {
         if (!self.needsDeinit()) return;
         switch (self.tag()) {
-            .number, .undefined, .null, .boolean => {},
-            .string => _ = self.asString().setGcHook(ctx, hook),
+            .number, .undefined, .null, .boolean, .string, .symbol, .bigint => {},
             .array => _ = self.asArray().setGcHook(ctx, hook),
             .object => _ = self.asObject().setGcHook(ctx, hook),
             .regex => _ = self.asRegex().setGcHook(ctx, hook),
-            .symbol => _ = self.asSymbol().setGcHook(ctx, hook),
             .map => _ = self.asMap().setGcHook(ctx, hook),
             .set => _ = self.asSet().setGcHook(ctx, hook),
             .@"error" => _ = self.asError().setGcHook(ctx, hook),
             .function => _ = self.asFunction().setGcHook(ctx, hook),
             .date => _ = self.asDate().setGcHook(ctx, hook),
             .promise => _ = self.asPromise().setGcHook(ctx, hook),
-            .bigint => _ = self.asBigInt().setGcHook(ctx, hook),
             .proxy => _ = self.asProxy().setGcHook(ctx, hook),
             .array_buffer => _ = self.asArrayBuffer().setGcHook(ctx, hook),
             .data_view => _ = self.asDataView().setGcHook(ctx, hook),
