@@ -852,10 +852,9 @@ pub const JSValue = extern struct {
                     box.value.deinit();
                     box.destroy();
                 } else if (self.pop("object")) |box| {
-                    for (box.value.properties.values()) |prop| {
-                        prop.value.releaseInto(self);
-                        if (prop.getter) |g| g.releaseInto(self);
-                        if (prop.setter) |st| st.releaseInto(self);
+                    var vit = box.value.ownValuesIterator();
+                    while (vit.next()) |v| {
+                        v.releaseInto(self);
                     }
                     box.value.deinit();
                     box.destroy();
@@ -1011,9 +1010,11 @@ pub const JSValue = extern struct {
             value.deinit();
             return err;
         };
-        if (obj.getOwnRecordMut(key)) |rec| {
-            rec.getter = null;
-            rec.setter = null;
+        if (descriptor.is_accessor) {
+            if (obj.getOwnRecordMut(key)) |rec| {
+                rec.getter = null;
+                rec.setter = null;
+            }
         }
         old.release();
     }
@@ -1031,13 +1032,13 @@ pub const JSValue = extern struct {
         self.requireTag(.object, "objectClear: expected .object");
         const obj = &self.asObject().value;
         if (obj.is_frozen) return error.ObjectIsFrozen;
-        for (obj.properties.values()) |prop| {
+        var pit = obj.ownPropertiesIterator();
+        while (pit.next()) |prop| {
             if (!prop.descriptor.configurable) return error.PropertyNotConfigurable;
         }
-        for (obj.properties.values()) |prop| {
-            prop.value.deinit();
-            if (prop.getter) |g| g.deinit();
-            if (prop.setter) |st| st.deinit();
+        var vit = obj.ownValuesIterator();
+        while (vit.next()) |v| {
+            v.deinit();
         }
         obj.clear() catch |err| std.debug.panic("objectClear: ZObject.clear refused after its preconditions passed: {s}", .{@errorName(err)});
     }
@@ -1132,7 +1133,8 @@ pub const JSValue = extern struct {
         const box = self.asObject();
         var new_obj = ZObject(JSValue).init(box.allocator);
         errdefer {
-            for (new_obj.properties.values()) |prop| prop.value.deinit();
+            var vit = new_obj.ownValuesIterator();
+            while (vit.next()) |v| v.deinit();
             new_obj.deinit();
         }
 
