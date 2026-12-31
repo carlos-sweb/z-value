@@ -25,7 +25,7 @@ pub fn strictEquals(a: JSValue, b: JSValue) bool {
         .undefined, .null => true,
         .boolean => a.asBool() == b.asBool(),
         .number => zarray.equality.strictEquals(f64, a.asNumber(), b.asNumber()),
-        .string => zarray.equality.strictEquals([]const u8, a.asString().value.data, b.asString().value.data),
+        .string => zarray.equality.strictEquals([]const u8, a.asString().value.slice(), b.asString().value.slice()),
         .array => a.asArray() == b.asArray(),
         .object => a.asObject() == b.asObject(),
         .regex => a.asRegex() == b.asRegex(),
@@ -59,7 +59,7 @@ pub fn sameValueZero(a: JSValue, b: JSValue) bool {
     }
     if (a.tag() != b.tag()) return false;
     if (a.isNumber()) return zarray.equality.sameValueZero(f64, a.asNumber(), b.asNumber());
-    if (a.isString()) return zarray.equality.sameValueZero([]const u8, a.asString().value.data, b.asString().value.data);
+    if (a.isString()) return zarray.equality.sameValueZero([]const u8, a.asString().value.slice(), b.asString().value.slice());
     return strictEquals(a, b);
 }
 
@@ -74,7 +74,7 @@ pub fn hash(v: JSValue) u64 {
         .null => 0x2,
         .boolean => |b| if (b) @as(u64, 0x3) else @as(u64, 0x4),
         .number => |n| zarray.equality.hash(f64, n),
-        .string => |box| zarray.equality.hash([]const u8, box.value.data),
+        .string => |box| zarray.equality.hash([]const u8, box.value.slice()),
         .array => |box| zarray.equality.hash(usize, @intFromPtr(box)),
         .object => |box| zarray.equality.hash(usize, @intFromPtr(box)),
         .regex => |box| zarray.equality.hash(usize, @intFromPtr(box)),

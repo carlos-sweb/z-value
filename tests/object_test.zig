@@ -113,14 +113,14 @@ test "objectSet: new key, replacement and same box keep counts balanced" {
     try o.objectSet("x", try JSValue.newString(a, "first"));
     // Replacement releases "first" (the testing allocator reports it otherwise).
     try o.objectSet("x", try JSValue.newString(a, "second"));
-    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.data);
+    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.slice());
 
     // Same box: `o.x = o.x` -- store first, release after, never hits zero.
     const cur = o.asObject().value.get("x").?;
     try testing.expectEqual(@as(usize, 1), cur.asString().refCount());
     try o.objectSet("x", cur.retain());
     try testing.expectEqual(@as(usize, 1), cur.asString().refCount());
-    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.data);
+    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.slice());
 }
 
 test "objectSet: replacing an accessor releases its getter and setter" {
@@ -141,7 +141,7 @@ test "objectSet: a refused set (frozen) consumes the value and leaves the object
     try o.objectSet("x", try JSValue.newString(a, "kept"));
     o.asObject().value.freeze();
     try testing.expectError(error.ObjectIsFrozen, o.objectSet("x", try JSValue.newString(a, "dropped")));
-    try testing.expectEqualStrings("kept", o.asObject().value.get("x").?.asString().value.data);
+    try testing.expectEqualStrings("kept", o.asObject().value.get("x").?.asString().value.slice());
 }
 
 test "objectSet: out of memory consumes the value, nothing leaks" {
@@ -176,7 +176,7 @@ test "objectDefine: replaces a value, turns an accessor into data, same box, ref
 
     try o.objectDefine("x", try JSValue.newString(a, "first"), data);
     try o.objectDefine("x", try JSValue.newString(a, "second"), data);
-    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.data);
+    try testing.expectEqualStrings("second", o.asObject().value.get("x").?.asString().value.slice());
 
     // Over an accessor: slots cleared and released.
     try o.asObject().value.defineAccessor("acc", try JSValue.newString(a, "getter"), null, JSValue.UNDEFINED);
@@ -191,7 +191,7 @@ test "objectDefine: replaces a value, turns an accessor into data, same box, ref
     // Refusal: redefining a non-configurable property consumes the value.
     try o.objectDefine("fixed", try JSValue.newString(a, "kept"), .{ .writable = false, .enumerable = true, .configurable = false });
     try testing.expectError(error.PropertyNotConfigurable, o.objectDefine("fixed", try JSValue.newString(a, "dropped"), data));
-    try testing.expectEqualStrings("kept", o.asObject().value.get("fixed").?.asString().value.data);
+    try testing.expectEqualStrings("kept", o.asObject().value.get("fixed").?.asString().value.slice());
 }
 
 test "objectDefine: out of memory consumes the value, nothing leaks" {
@@ -220,7 +220,7 @@ test "objectDelete: releases the removed value and accessor slots; refusal relea
     try o.objectSet("y", try JSValue.newString(a, "stays"));
     o.asObject().value.freeze();
     try testing.expectError(error.ObjectIsFrozen, o.objectDelete("y"));
-    try testing.expectEqualStrings("stays", o.asObject().value.get("y").?.asString().value.data);
+    try testing.expectEqualStrings("stays", o.asObject().value.get("y").?.asString().value.slice());
 }
 
 test "objectClear: releases every value; a refused clear releases nothing" {
@@ -236,7 +236,7 @@ test "objectClear: releases every value; a refused clear releases nothing" {
     try o.objectSet("a", try JSValue.newString(a, "kept"));
     try o.objectDefine("fixed", try JSValue.newString(a, "kept too"), .{ .writable = true, .enumerable = true, .configurable = false });
     try testing.expectError(error.PropertyNotConfigurable, o.objectClear());
-    try testing.expectEqualStrings("kept", o.asObject().value.get("a").?.asString().value.data);
+    try testing.expectEqualStrings("kept", o.asObject().value.get("a").?.asString().value.slice());
     o.asObject().value.freeze();
     try testing.expectError(error.ObjectIsFrozen, o.objectClear());
     try testing.expectEqual(@as(usize, 2), o.asObject().value.size());
