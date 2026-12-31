@@ -1,6 +1,6 @@
 .{
     .name = .zvalue,
-    .version = "0.2.0",
+    .version = "0.2.1",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0xc02e202db5408f0c,
     .description = "Reference-counted, ECMAScript-compatible tagged-union JSValue for the z-* micro-library ecosystem",
@@ -18,6 +18,7 @@
         },
         .zobject = .{
             .url = "https://github.com/carlos-sweb/z-object/archive/refs/tags/v0.3.0.tar.gz",
+            .hash = "zobject-0.3.0-dBSRhOz7AgB5myY-NR6GgZxdcXJfDulPdl6gXbeIHj5Y",
         },
         .zregex = .{
             .url = "https://github.com/carlos-sweb/z-regex/archive/refs/tags/v1.0.0.tar.gz",
@@ -25,6 +26,7 @@
         },
         .zstring = .{
             .url = "https://github.com/carlos-sweb/z-string/archive/refs/tags/v0.6.0.tar.gz",
+            .hash = "z_string-0.6.0-_tPTB1A_cwATnHW70wISBRbNiAOOAFHpvRoQ_zYXbad6",
         },
         .zsymbol = .{
             .url = "https://github.com/carlos-sweb/z-symbol/archive/refs/tags/v0.1.0.tar.gz",
