@@ -29,7 +29,7 @@ pub const TypedKind = @import("typed_array_box.zig").TypedKind;
 pub const ZArray = zarray.ZArray;
 pub const ZObject = zobject.ZObject;
 const Regex = zregex.Regex;
-const ZString = zstring.ZString;
+pub const ZString = zstring.ZString;
 const ZSymbol = zsymbol.ZSymbol;
 const ZMap = zmap.ZMap;
 const ZSet = zset.ZSet;
@@ -471,7 +471,7 @@ pub const JSValue = extern struct {
             return n != 0 and !std.math.isNan(n);
         }
         if (self.isString()) {
-            return self.asString().value.data.len > 0;
+            return !self.asString().value.isEmpty();
         }
         if (self.isBigInt()) {
             return !self.asBigInt().value.isZero();
@@ -512,6 +512,18 @@ pub const JSValue = extern struct {
 
     pub fn newString(allocator: Allocator, content: []const u8) ZValueError!JSValue {
         var str = try ZString.initOwned(allocator, content);
+        errdefer str.deinit();
+        return fromString(try LeafRc(ZString).create(allocator, str));
+    }
+
+    pub fn newExternalString(
+        allocator: Allocator,
+        ptr: [*]const u8,
+        len: usize,
+        finalizer: ?ZString.ExternalFinalizer,
+        fin_ctx: ?*anyopaque,
+    ) ZValueError!JSValue {
+        var str = try ZString.initExternal(allocator, ptr, len, finalizer, fin_ctx);
         errdefer str.deinit();
         return fromString(try LeafRc(ZString).create(allocator, str));
     }

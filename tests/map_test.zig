@@ -129,7 +129,7 @@ test "mapSet: new key, replacement keeps the stored key and position, releases o
     try m.mapSet(try JSValue.newString(a, "k1"), try JSValue.newString(a, "v1b"));
     try testing.expectEqual(@as(usize, 2), m.asMap().value.size());
     try testing.expect(m.asMap().value.keys()[0].asString() == stored_k1.asString()); // same box, same position
-    try testing.expectEqualStrings("v1b", m.asMap().value.values()[0].asString().value.data);
+    try testing.expectEqualStrings("v1b", m.asMap().value.values()[0].asString().value.slice());
 }
 
 test "mapSet: the same key box and the same value box keep counts balanced" {
