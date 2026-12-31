@@ -144,12 +144,24 @@ test "objectSet: a refused set (frozen) consumes the value and leaves the object
     try testing.expectEqualStrings("kept", o.asObject().value.get("x").?.asString().value.slice());
 }
 
+/// Fills the 4 inline Fast Shape slots so the next new key must allocate
+/// `ext_slots` from the object's own allocator. Shapes live in z-object's
+/// dedicated `smp_allocator` (z-object >= 0.3.1), so 0..4-property objects
+/// make no allocation at all through `fa` inside `set()`.
+fn fillInlineSlots(o: JSValue) !void {
+    try o.objectSet("i0", JSValue.fromNumber(0));
+    try o.objectSet("i1", JSValue.fromNumber(1));
+    try o.objectSet("i2", JSValue.fromNumber(2));
+    try o.objectSet("i3", JSValue.fromNumber(3));
+}
+
 test "objectSet: out of memory consumes the value, nothing leaks" {
     var fa = FailingAllocator.init(testing.allocator, .{});
     const a = fa.allocator();
     const o = try JSValue.newObject(a);
-    const v = try JSValue.newString(a, "value");
-    fa.fail_index = fa.alloc_index; // the next allocation (the new key) fails
+    try fillInlineSlots(o);
+    const v = try JSValue.newString(a, "a heap string longer than the SSO limit");
+    fa.fail_index = fa.alloc_index; // the next allocation (the 5th key's ext_slots) fails
     try testing.expectError(error.OutOfMemory, o.objectSet("new", v));
     fa.fail_index = std.math.maxInt(usize);
     try testing.expect(o.asObject().value.getOwn("new") == null);
@@ -198,8 +210,9 @@ test "objectDefine: out of memory consumes the value, nothing leaks" {
     var fa = FailingAllocator.init(testing.allocator, .{});
     const a = fa.allocator();
     const o = try JSValue.newObject(a);
-    const v = try JSValue.newString(a, "value");
-    fa.fail_index = fa.alloc_index;
+    try fillInlineSlots(o);
+    const v = try JSValue.newString(a, "a heap string longer than the SSO limit");
+    fa.fail_index = fa.alloc_index; // the 5th key's ext_slots fails
     try testing.expectError(error.OutOfMemory, o.objectDefine("new", v, .{ .writable = true, .enumerable = true, .configurable = true }));
     fa.fail_index = std.math.maxInt(usize);
     o.deinit();
